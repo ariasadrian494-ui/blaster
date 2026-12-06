@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Gate Blaster</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #090d16;
+      font-family: system-ui, -apple-system, sans-serif;
+      color: #f8fafc;
+    }
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+    #hud {
+      position: fixed;
+      top: 14px;
+      left: 14px;
+      right: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: none;
+      font-weight: 700;
+      font-size: 16px;
+      text-shadow: 0 2px 6px rgba(0, 0, 0, 0.7);
+    }
+    #overlay {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: rgba(9, 13, 22, 0.82);
+      text-align: center;
+      padding: 24px;
+      gap: 14px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 34px;
+      letter-spacing: 1px;
+      color: #38bdf8;
+    }
+    p {
+      margin: 0;
+      max-width: 340px;
+      color: #cbd5e1;
+      line-height: 1.4;
+      font-size: 15px;
+    }
+    button {
+      margin-top: 8px;
+      padding: 14px 28px;
+      font-size: 17px;
+      font-weight: 700;
+      border: none;
+      border-radius: 12px;
+      background: #22c55e;
+      color: #052e16;
+      cursor: pointer;
+    }
+    button:active {
+      transform: scale(0.97);
+    }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <div id="scoreText">Puntos: 0</div>
+    <div id="bestText">Récord: 0</div>
+  </div>
+
+  <div id="overlay">
+    <h1>GATE BLASTER</h1>
+    <p>Arrastra o desliza para mover tu cañón y dispara a las compuertas para sumar puntos.</p>
+    <button id="startBtn">JUGAR</button>
+  </div>
+
+  <canvas id="game"></canvas>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+    const scoreText = document.getElementById("scoreText");
+    const bestText = document.getElementById("bestText");
+    const overlay = document.getElementById("overlay");
+    const startBtn = document.getElementById("startBtn");
+
+    let width = 0;
+    let height = 0;
+    let running = false;
+    let score = 0;
+    let best = Number(localStorage.getItem("gate_blaster_best") || 0);
+    bestText.textContent = "Récord: " + best;
+
+    const player = {
+      x: 0,
+      y: 0,
+      w: 54,
+      h: 22,
+      speed: 440,
+      targetX: null
+    };
+
+    let bullets = [];
+    let gates = [];
+    let fireTimer = 0;
+    let spawnTimer = 0;
+    let lastTime = 0;
+    const keys = {};
+
+    function resize() {
+      width = canvas.width = window.innerWidth;
+      height = canvas.height = window.innerHeight;
+      player.y = height - 86;
+      if (!player.x) player.x = width / 2;
+      player.x = Math.max(player.w / 2 + 10, Math.min(width - player.w / 2 - 10, player.x));
+    }
+
+    window.addEventListener("resize", resize);
+    resize();
+
+    function startGame() {
+      score = 0;
+      scoreText.textContent = "Puntos: 0";
+      bullets = [];
+      gates = [];
+      fireTimer = 0;
+      spawnTimer = 0.3;
+      player.x = width / 2;
+      player.targetX = null;
+      running = true;
+      overlay.style.display = "none";
+      lastTime = performance.now();
+      requestAnimationFrame(loop);
+    }
+
+    function gameOver() {
+      running = false;
+      if (score > best) {
+        best = score;
+        localStorage.setItem("gate_blaster_best", String(best));
+        bestText.textContent = "Récord: " + best;
+      }
+      overlay.querySelector("h1").textContent = "FIN DEL JUEGO";
+      overlay.querySelector("p").textContent = "Puntaje final: " + score + ". Toca jugar para intentarlo de nuevo.";
+      startBtn.textContent = "REINTENTAR";
+      overlay.style.display = "flex";
+    }
+
+    startBtn.addEventListener("click", startGame);
+
+    function setPointerX(clientX) {
+      player.targetX = Math.max(player.w / 2 + 10, Math.min(width - player.w / 2 - 10, clientX));
+    }
+
+    canvas.addEventListener("pointerdown", (e) => {
+      if (!running) return;
+      setPointerX(e.clientX);
+    });
+
+    canvas.addEventListener("pointermove", (e) => {
+      if (!running) return;
+      if (e.buttons > 0 || e.pointerType === "touch") {
+        setPointerX(e.clientX);
+      }
+    });
+
+    window.addEventListener("keydown", (e) => {
+      keys[e.key.toLowerCase()] = true;
+      if (["arrowleft", "arrowright", " "].includes(e.key.toLowerCase())) {
+        e.preventDefault();
+      }
+    });
+
+    window.addEventListener("keyup", (e) => {
+      keys[e.key.toLowerCase()] = false;
+    });
+
+    function spawnGate() {
+      const gateW = Math.min(130, Math.max(88, width * 0.24));
+      const gateH = 38;
+      const x = Math.random() * (width - gateW - 24) + 12;
+      const hp = Math.min(8, 2 + Math.floor(score / 8));
+      gates.push({
+        x,
+        y: -gateH,
+        w: gateW,
+        h: gateH,
+        hp,
+        speed: 115 + Math.min(130, score * 2.5)
+      });
+    }
+
+    function loop(now) {
+      if (!running) return;
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+
+      let moveDir = 0;
+      if (keys["arrowleft"] || keys["a"]) moveDir -= 1;
+      if (keys["arrowright"] || keys["d"]) moveDir += 1;
+
+      if (moveDir !== 0) {
+        player.targetX = null;
+        player.x += moveDir * player.speed * dt;
+      } else if (player.targetX !== null) {
+        const diff = player.targetX - player.x;
+        const step = player.speed * 1.45 * dt;
+        if (Math.abs(diff) <= step) {
+          player.x = player.targetX;
+        } else {
+          player.x += Math.sign(diff) * step;
+        }
+      }
+
+      player.x = Math.max(player.w / 2 + 10, Math.min(width - player.w / 2 - 10, player.x));
+
+      fireTimer -= dt;
+      if (fireTimer <= 0) {
+        fireTimer = 0.22;
+        bullets.push({
+          x: player.x,
+          y: player.y - player.h / 2 - 6,
+          r: 6,
+          speed: 560
+        });
+      }
+
+      spawnTimer -= dt;
+      if (spawnTimer <= 0) {
+        spawnTimer = Math.max(0.55, 1.25 - score * 0.015);
+        spawnGate();
+      }
+
+      for (let i = bullets.length - 1; i >= 0; i--) {
+        bullets[i].y -= bullets[i].speed * dt;
+        if (bullets[i].y < -20) {
+          bullets.splice(i, 1);
+        }
+      }
+
+      for (let i = gates.length - 1; i >= 0; i--) {
+        const g = gates[i];
+        g.y += g.speed * dt;
+
+        for (let j = bullets.length - 1; j >= 0; j--) {
+          const b = bullets[j];
+          if (
+            b.x + b.r > g.x &&
+            b.x - b.r < g.x + g.w &&
+            b.y - b.r < g.y + g.h &&
+            b.y + b.r > g.y
+          ) {
+            bullets.splice(j, 1);
+            g.hp -= 1;
+            score += 1;
+            scoreText.textContent = "Puntos: " + score;
+            if (g.hp <= 0) {
+              score += 4;
+              scoreText.textContent = "Puntos: " + score;
+              gates.splice(i, 1);
+              break;
+            }
+          }
+        }
+
+        if (!gates[i]) continue;
+
+        const playerLeft = player.x - player.w / 2;
+        const playerRight = player.x + player.w / 2;
+        const playerTop = player.y - player.h / 2;
+        const playerBottom = player.y + player.h / 2;
+
+        const hitPlayer =
+          playerRight > g.x &&
+          playerLeft < g.x + g.w &&
+          playerBottom > g.y &&
+          playerTop < g.y + g.h;
+
+        if (hitPlayer || g.y + g.h >= height) {
+          gameOver();
+          return;
+        }
+      }
+
+      ctx.clearRect(0, 0, width, height);
+
+      ctx.fillStyle = "#38bdf8";
+      ctx.fillRect(player.x - player.w / 2, player.y - player.h / 2, player.w, player.h);
+      ctx.fillStyle = "#bae6fd";
+      ctx.fillRect(player.x - 5, player.y - player.h / 2 - 12, 10, 12);
+
+      ctx.fillStyle = "#facc15";
+      for (const b of bullets) {
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      for (const g of gates) {
+        ctx.fillStyle = "#ef4444";
+        ctx.fillRect(g.x, g.y, g.w, g.h);
+        ctx.strokeStyle = "#fca5a5";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(g.x, g.y, g.w, g.h);
+
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "bold 16px system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(String(g.hp), g.x + g.w / 2, g.y + g.h / 2 + 1);
+      }
+
+      requestAnimationFrame(loop);
+    }
+  </script>
+</body>
+</html>
