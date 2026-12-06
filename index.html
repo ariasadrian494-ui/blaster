@@ -39,6 +39,21 @@
       font-size: 16px;
       text-shadow: 0 2px 6px rgba(0, 0, 0, 0.7);
     }
+    #powerHud {
+      position: fixed;
+      top: 44px;
+      left: 50%;
+      transform: translateX(-50%);
+      pointer-events: none;
+      font-weight: 800;
+      font-size: 14px;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(56, 189, 248, 0.5);
+      color: #38bdf8;
+      display: none;
+    }
     #overlay {
       position: fixed;
       inset: 0;
@@ -85,10 +100,11 @@
     <div id="scoreText">Puntos: 0</div>
     <div id="bestText">Récord: 0</div>
   </div>
+  <div id="powerHud"></div>
 
   <div id="overlay">
     <h1>GATE BLASTER</h1>
-    <p>Arrastra o desliza para mover tu cañón y dispara a las compuertas para sumar puntos.</p>
+    <p>Desliza para mover tu cañón, destruye compuertas y atrapa las mejoras especiales que caen.</p>
     <button id="startBtn">JUGAR</button>
   </div>
 
@@ -99,6 +115,7 @@
     const ctx = canvas.getContext("2d");
     const scoreText = document.getElementById("scoreText");
     const bestText = document.getElementById("bestText");
+    const powerHud = document.getElementById("powerHud");
     const overlay = document.getElementById("overlay");
     const startBtn = document.getElementById("startBtn");
 
@@ -120,10 +137,21 @@
 
     let bullets = [];
     let gates = [];
+    let powerups = [];
+    let particles = [];
     let fireTimer = 0;
     let spawnTimer = 0;
     let lastTime = 0;
     const keys = {};
+
+    let activePower = null; // { type: 'double' | 'triple' | 'rapid', timer: number }
+
+    const POWER_TYPES = [
+      { type: "double", label: "2X", name: "DISPARO DOBLE", color: "#38bdf8", duration: 8 },
+      { type: "triple", label: "3X", name: "DISPARO TRIPLE", color: "#c084fc", duration: 7 },
+      { type: "rapid",  label: "⚡",  name: "FUEGO RÁPIDO",  color: "#fb923c", duration: 7 },
+      { type: "bomb",   label: "💥", name: "BOMBA",         color: "#4ade80", duration: 0 }
+    ];
 
     function resize() {
       width = canvas.width = window.innerWidth;
@@ -141,6 +169,10 @@
       scoreText.textContent = "Puntos: 0";
       bullets = [];
       gates = [];
+      powerups = [];
+      particles = [];
+      activePower = null;
+      powerHud.style.display = "none";
       fireTimer = 0;
       spawnTimer = 0.3;
       player.x = width / 2;
@@ -153,6 +185,7 @@
 
     function gameOver() {
       running = false;
+      powerHud.style.display = "none";
       if (score > best) {
         best = score;
         localStorage.setItem("gate_blaster_best", String(best));
@@ -193,18 +226,90 @@
       keys[e.key.toLowerCase()] = false;
     });
 
+    function addScore(pts) {
+      score += pts;
+      scoreText.textContent = "Puntos: " + score;
+    }
+
+    function spawnParticles(x, y, color, count = 10) {
+      for (let i = 0; i < count; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 60 + Math.random() * 180;
+        particles.push({
+          x,
+          y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          life: 0.35 + Math.random() * 0.2,
+          color
+        });
+      }
+    }
+
+    function spawnPowerup(x, y) {
+      const item = POWER_TYPES[Math.floor(Math.random() * POWER_TYPES.length)];
+      powerups.push({
+        x,
+        y,
+        r: 17,
+        speed: 175,
+        ...item
+      });
+    }
+
+    function applyPowerup(p) {
+      spawnParticles(player.x, player.y, p.color, 16);
+      if (p.type === "bomb") {
+        let bonus = 0;
+        for (const g of gates) {
+          bonus += 5;
+          spawnParticles(g.x + g.w / 2, g.y + g.h / 2, "#ef4444", 12);
+        }
+        gates = [];
+        addScore(bonus || 10);
+        return;
+      }
+      activePower = {
+        type: p.type,
+        name: p.name,
+        color: p.color,
+        timer: p.duration
+      };
+      powerHud.style.display = "block";
+      powerHud.style.color = p.color;
+      powerHud.style.borderColor = p.color;
+    }
+
+    function fireBullets() {
+      const topY = player.y - player.h / 2 - 6;
+      const mode = activePower ? activePower.type : "normal";
+
+      if (mode === "double") {
+        bullets.push({ x: player.x - 14, y: topY, vx: 0, vy: -580, r: 6, color: "#38bdf8" });
+        bullets.push({ x: player.x + 14, y: topY, vx: 0, vy: -580, r: 6, color: "#38bdf8" });
+      } else if (mode === "triple") {
+        bullets.push({ x: player.x, y: topY, vx: 0, vy: -590, r: 6, color: "#c084fc" });
+        bullets.push({ x: player.x - 12, y: topY, vx: -85, vy: -575, r: 6, color: "#c084fc" });
+        bullets.push({ x: player.x + 12, y: topY, vx: 85, vy: -575, r: 6, color: "#c084fc" });
+      } else if (mode === "rapid") {
+        bullets.push({ x: player.x, y: topY, vx: 0, vy: -640, r: 6, color: "#fb923c" });
+      } else {
+        bullets.push({ x: player.x, y: topY, vx: 0, vy: -560, r: 6, color: "#facc15" });
+      }
+    }
+
     function spawnGate() {
       const gateW = Math.min(130, Math.max(88, width * 0.24));
       const gateH = 38;
       const x = Math.random() * (width - gateW - 24) + 12;
-      const hp = Math.min(8, 2 + Math.floor(score / 8));
+      const hp = Math.min(10, 2 + Math.floor(score / 10));
       gates.push({
         x,
         y: -gateH,
         w: gateW,
         h: gateH,
         hp,
-        speed: 115 + Math.min(130, score * 2.5)
+        speed: 115 + Math.min(135, score * 2.2)
       });
     }
 
@@ -232,27 +337,53 @@
 
       player.x = Math.max(player.w / 2 + 10, Math.min(width - player.w / 2 - 10, player.x));
 
+      if (activePower) {
+        activePower.timer -= dt;
+        if (activePower.timer <= 0) {
+          activePower = null;
+          powerHud.style.display = "none";
+        } else {
+          powerHud.textContent = activePower.name + ": " + activePower.timer.toFixed(1) + "s";
+        }
+      }
+
       fireTimer -= dt;
       if (fireTimer <= 0) {
-        fireTimer = 0.22;
-        bullets.push({
-          x: player.x,
-          y: player.y - player.h / 2 - 6,
-          r: 6,
-          speed: 560
-        });
+        fireTimer = activePower && activePower.type === "rapid" ? 0.11 : 0.22;
+        fireBullets();
       }
 
       spawnTimer -= dt;
       if (spawnTimer <= 0) {
-        spawnTimer = Math.max(0.55, 1.25 - score * 0.015);
+        spawnTimer = Math.max(0.55, 1.25 - score * 0.012);
         spawnGate();
       }
 
       for (let i = bullets.length - 1; i >= 0; i--) {
-        bullets[i].y -= bullets[i].speed * dt;
-        if (bullets[i].y < -20) {
+        bullets[i].x += bullets[i].vx * dt;
+        bullets[i].y += bullets[i].vy * dt;
+        if (bullets[i].y < -20 || bullets[i].x < -20 || bullets[i].x > width + 20) {
           bullets.splice(i, 1);
+        }
+      }
+
+      for (let i = powerups.length - 1; i >= 0; i--) {
+        const p = powerups[i];
+        p.y += p.speed * dt;
+
+        const playerLeft = player.x - player.w / 2 - p.r;
+        const playerRight = player.x + player.w / 2 + p.r;
+        const playerTop = player.y - player.h / 2 - p.r;
+        const playerBottom = player.y + player.h / 2 + p.r;
+
+        if (p.x > playerLeft && p.x < playerRight && p.y > playerTop && p.y < playerBottom) {
+          applyPowerup(p);
+          powerups.splice(i, 1);
+          continue;
+        }
+
+        if (p.y - p.r > height) {
+          powerups.splice(i, 1);
         }
       }
 
@@ -270,11 +401,13 @@
           ) {
             bullets.splice(j, 1);
             g.hp -= 1;
-            score += 1;
-            scoreText.textContent = "Puntos: " + score;
+            addScore(1);
             if (g.hp <= 0) {
-              score += 4;
-              scoreText.textContent = "Puntos: " + score;
+              addScore(4);
+              spawnParticles(g.x + g.w / 2, g.y + g.h / 2, "#ef4444", 10);
+              if (Math.random() < 0.32) {
+                spawnPowerup(g.x + g.w / 2, g.y + g.h / 2);
+              }
               gates.splice(i, 1);
               break;
             }
@@ -300,20 +433,54 @@
         }
       }
 
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const pt = particles[i];
+        pt.x += pt.vx * dt;
+        pt.y += pt.vy * dt;
+        pt.life -= dt;
+        if (pt.life <= 0) particles.splice(i, 1);
+      }
+
       ctx.clearRect(0, 0, width, height);
 
-      ctx.fillStyle = "#38bdf8";
+      // Cañón del jugador
+      const hullColor = activePower ? activePower.color : "#38bdf8";
+      ctx.fillStyle = hullColor;
       ctx.fillRect(player.x - player.w / 2, player.y - player.h / 2, player.w, player.h);
-      ctx.fillStyle = "#bae6fd";
-      ctx.fillRect(player.x - 5, player.y - player.h / 2 - 12, 10, 12);
+      ctx.fillStyle = "#e0f2fe";
+      if (activePower && activePower.type === "double") {
+        ctx.fillRect(player.x - 18, player.y - player.h / 2 - 12, 8, 12);
+        ctx.fillRect(player.x + 10, player.y - player.h / 2 - 12, 8, 12);
+      } else {
+        ctx.fillRect(player.x - 5, player.y - player.h / 2 - 12, 10, 12);
+      }
 
-      ctx.fillStyle = "#facc15";
+      // Proyectiles
       for (const b of bullets) {
+        ctx.fillStyle = b.color;
         ctx.beginPath();
         ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
         ctx.fill();
       }
 
+      // Mejoras especiales cayendo
+      for (const p of powerups) {
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.fillStyle = "#090d16";
+        ctx.font = "bold 13px system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(p.label, p.x, p.y + 1);
+      }
+
+      // Compuertas
       for (const g of gates) {
         ctx.fillStyle = "#ef4444";
         ctx.fillRect(g.x, g.y, g.w, g.h);
@@ -326,6 +493,14 @@
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText(String(g.hp), g.x + g.w / 2, g.y + g.h / 2 + 1);
+      }
+
+      // Partículas
+      for (const pt of particles) {
+        ctx.fillStyle = pt.color;
+        ctx.globalAlpha = Math.max(0, pt.life * 2);
+        ctx.fillRect(pt.x - 3, pt.y - 3, 6, 6);
+        ctx.globalAlpha = 1;
       }
 
       requestAnimationFrame(loop);
